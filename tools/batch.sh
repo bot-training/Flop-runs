@@ -10,8 +10,8 @@ gp() { gpg --batch --quiet --yes --pinentry-mode loopback --passphrase-fd 3 "$@"
 
 gp -d -o "$W/jobs.gz" jobs/jobs.gpg || { echo "the key does not open the job list"; exit 1; }
 gzip -dc "$W/jobs.gz" > "$W/jobs.txt"
-have() { git ls-files results | sed -n 's#^results/\(.*\)\.gpg$#\1#p'; }
-total=$(grep -c . "$W/jobs.txt")
+cut -d' ' -f1 "$W/jobs.txt" > "$W/ids.txt"; total=$(grep -c . "$W/ids.txt")
+have() { git ls-files results | sed -n 's#^results/\(.*\)\.gpg$#\1#p' | grep -Fxf "$W/ids.txt" || true; }   # only the flops of this list
 
 while :; do
   have > "$W/done.txt"

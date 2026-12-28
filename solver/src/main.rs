@@ -26,6 +26,44 @@ fn node(g: &mut PostFlopGame, line: &str, out: &mut String) {
     out.push_str("}}");
 }
 
+// The turn: eight cards that stand for the 49, by what they do to the board. Every decision there is kept short: for each hand, in the order of
+// "hands", one digit for each action (tenths of the time) and one letter for what the action gives up against the best one (a = nothing, then 1% of the pot a step)
+fn turns(flop: &[u8]) -> Vec<(&'static str, u8)> {
+    let (mut r, mut s) = (flop.iter().map(|c| c >> 2).collect::<Vec<_>>(), [0; 4]); r.sort(); for c in flop { s[(c & 3) as usize] += 1; }
+    let used = |c: u8| flop.contains(&c); let two = (0..4u8).find(|&x| s[x as usize] == 2 || s[x as usize] == 3); let dull = (0..4u8).rev().find(|&x| Some(x) != two).unwrap();
+    let run = |c: u8| { let m = r.iter().fold(1u32 << (c >> 2), |a, x| a | 1 << x); let w = m << 1 | (m >> 12 & 1); (0..10).map(|i| (w >> i & 31).count_ones()).max().unwrap() };
+    let mut o: Vec<(&'static str, u8)> = vec![]; let mut add = |n, c: Option<u8>| if let Some(c) = c { if !o.iter().any(|x: &(&str, u8)| x.1 == c) { o.push((n, c)); } };
+    let rank = |x: u8, su: u8| Some(x * 4 + su).filter(|&c| !used(c)).or_else(|| (0..4).map(|q| x * 4 + q).find(|&c| !used(c)));
+    add("top pairs", rank(r[2], dull)); add("bottom pairs", rank(r[0], dull));
+    if let Some(f) = two { add("flush, high", (0..13).rev().map(|x| x * 4 + f).find(|&c| !used(c))); add("flush, low", (0..13).map(|x| x * 4 + f).find(|&c| !used(c) && !r.contains(&(c >> 2)))); }
+    let plain = |x: u8| if r.contains(&x) { None } else { Some(x * 4 + dull) };
+    add("over", (r[2] + 1..13).rev().find_map(plain)); add("straight", (0..13).rev().filter_map(plain).max_by_key(|&c| (run(c), c)).filter(|&c| run(c) >= 4));
+    let (blank, middle) = ((0..13).filter_map(plain).min_by_key(|&c| (run(c), c)), (5..10).filter_map(plain).min_by_key(|&c| (run(c), c))); add("blank", blank); add("middle", middle); o
+}
+fn short(g: &mut PostFlopGame, line: &str, pot: f32, out: &mut Vec<String>) {
+    if g.is_terminal_node() || g.is_chance_node() { return; }
+    g.cache_normalized_weights(); let p = g.current_player(); let n = g.private_cards(p).len(); let acts: Vec<String> = g.available_actions().iter().map(|a| format!("\"{:?}\"", a)).collect(); let k = acts.len();
+    let (st, ev) = (g.strategy(), g.expected_values_detail(p)); let w = g.normalized_weights(p).to_vec(); let mut h = String::with_capacity(n * k * 2);
+    let mut all = vec![0f32; k]; let mut tot = 0.0;
+    for i in 0..n { if w[i] <= 0.0005 { h.push('.'); continue; } let b = (0..k).map(|a| ev[a * n + i]).fold(f32::MIN, f32::max); tot += w[i];
+        for a in 0..k { let s = st[a * n + i]; all[a] += w[i] * s; h.push((b'0' + (s * 9.0).round() as u8) as char); h.push((b'a' + ((b - ev[a * n + i]) / pot * 100.0).round().clamp(0.0, 25.0) as u8) as char); } }
+    if tot <= 0.0 { return; } let f: Vec<String> = all.iter().map(|x| format!("{:.1}", 100.0 * x / tot)).collect();
+    out.push(format!("{{\"line\":\"{}\",\"p\":{},\"acts\":[{}],\"pct\":[{}],\"h\":\"{}\"}}", line, p, acts.join(","), f.join(","), h));
+}
+fn turn_part(g: &mut PostFlopGame, flop: &[u8], pot: i32, small: &mut Vec<String>) {
+    for f in 0..g_actions(g, &[0]) { // the second player checks back, or bets and is called
+        let path: Vec<usize> = if f == 0 { vec![0, 0] } else { vec![0, f, 1] };
+        go(g, &path); if !g.is_chance_node() { continue; }
+        let mut base = path.clone(); base.push(0); let put = g.total_bet_amount(); let now = (pot + put[0] + put[1]) as f32; let at = path.len();
+        for (name, c) in turns(flop) { base[at] = c as usize; let tag = format!("{}|{}|{}", if f == 0 { "x-x".to_string() } else { format!("x-{}-c", f) }, card_to_string(c).unwrap(), name);
+            go(g, &base); short(g, &format!("{}|", tag), now, small); let k = g.available_actions().len();
+            for a in 0..k { let mut q = base.clone(); q.push(a); go(g, &q); short(g, &format!("{}|{}", tag, a), now, small);
+                if a == 0 && !g.is_terminal_node() && !g.is_chance_node() { for b in 1..g.available_actions().len() { q.push(b); go(g, &q); short(g, &format!("{}|0-{}", tag, b), now, small); q.pop(); } } } } }
+    g.back_to_root();
+}
+fn go(g: &mut PostFlopGame, path: &[usize]) { g.back_to_root(); for &a in path { if g.is_terminal_node() { return; } g.play(a); } }
+fn g_actions(g: &mut PostFlopGame, path: &[usize]) -> usize { go(g, path); g.available_actions().len() }
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (jobs, dir, sec) = (fs::read_to_string(&a[1]).unwrap(), a[2].clone(), a[3].parse::<u64>().unwrap());
@@ -63,8 +101,10 @@ fn main() {
         node(&mut g, "x", &mut o);
         let k = g.available_actions().len();
         for i in 1..k { g.play(i); node(&mut g, &format!("x-{}", i), &mut o); g.back_to_root(); g.play(0); }
+        let mut tr: Vec<String> = vec![]; let flop = flop_from_str(f[5]).unwrap(); turn_part(&mut g, &flop, pot, &mut tr);
+        let names: Vec<String> = (0..2).map(|p| format!("\"{}\"", holes_to_strings(g.private_cards(p)).unwrap().join(" "))).collect();
         let s = t.elapsed().as_secs_f32();
-        let text = format!("{{\"id\":\"{}\",\"flop\":\"{}\",\"pot\":{},\"stack\":{},\"left\":{:.3},\"sec\":{:.1},\"gb\":{:.2},\"nodes\":[{}]}}", f[0], f[5], pot, stack, 100.0 * ex / pot as f32, s, small as f64 / 1073741824.0, o);
+        let text = format!("{{\"id\":\"{}\",\"flop\":\"{}\",\"pot\":{},\"stack\":{},\"left\":{:.3},\"sec\":{:.1},\"gb\":{:.2},\"nodes\":[{}],\n\"hands\":[{}],\n\"turn\":[{}]}}", f[0], f[5], pot, stack, 100.0 * ex / pot as f32, s, small as f64 / 1073741824.0, o, names.join(","), tr.join(",\n"));
         let tmp = to.with_extension("part");
         fs::File::create(&tmp).unwrap().write_all(text.as_bytes()).unwrap();
         fs::rename(&tmp, &to).unwrap();
