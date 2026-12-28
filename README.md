@@ -1,8 +1,10 @@
 # flop-runs
 
-Solves poker flops in daily batches with the open source [postflop-solver](https://github.com/b-inary/postflop-solver).
+Players that learn poker by playing against themselves, and flops solved in daily batches with the open source [postflop-solver](https://github.com/b-inary/postflop-solver).
 
 - `solver/`: a small runner that solves one flop after another.
+- `play/`: the self-play engine (Monte Carlo counterfactual regret minimisation): a full table before the flop, two players after it.
+- `tools/play.sh`: one session of self-play.
 - `tools/batch.sh`: one batch. It stops by itself, and the next batch goes on from the same place.
 - `jobs/`, `results/`: the input and the solutions, encrypted (GnuPG, AES-256). The key is not in this repository.
 

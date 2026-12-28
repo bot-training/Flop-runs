@@ -4,3 +4,4 @@ solver/target/
 *.gz
 *.key
 !results/.gitkeep
+play/target/
