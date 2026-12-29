@@ -36,8 +36,10 @@ pub fn rank(cs: &[u8]) -> u32 {
 #[inline] pub fn class(a: u8, b: u8) -> usize { let (x, y) = ((a >> 2).max(b >> 2) as usize, (a >> 2).min(b >> 2) as usize); if x == y || a & 3 != b & 3 { x * 13 + y } else { y * 13 + x } }
 pub fn class_name(k: usize) -> (String, u32) { let r = b"23456789TJQKA"; let (i, j) = (k / 13, k % 13); let (h, l) = (i.max(j), i.min(j)); let s = format!("{}{}", r[h] as char, r[l] as char); if i == j { (s, 6) } else if i > j { (s + "o", 12) } else { (s + "s", 4) } }
 
-// after the flop a hand is one of 630 groups: what it has made, what it can still make, and the kind of board
-pub const NB: usize = 14 * 5 * 9;
+// after the flop a hand is one of 1,890 groups (630 with "groups 3"): what it has made, what it can still make, and the kind of board
+pub static KINDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(9);
+pub fn kinds() -> usize { KINDS.load(std::sync::atomic::Ordering::Relaxed) }
+pub fn nb() -> usize { 14 * 5 * 3 * kinds() }
 pub fn bucket(h: [u8; 2], b: &[u8]) -> usize {
     let (mut n, mut bs, mut bm) = ([0u8; 13], [0u32; 4], 0u32);
     for &c in b { n[(c >> 2) as usize] += 1; bs[(c & 3) as usize] |= 1 << (c >> 2); bm |= 1 << (c >> 2); }
@@ -63,6 +65,7 @@ pub fn bucket(h: [u8; 2], b: &[u8]) -> usize {
         match (fd, outs) { (true, 0) => 3, (true, _) => 4, (_, 0) => 0, (_, 1) => 1, _ => 2 } };
     let ms = bs.iter().map(|x| x.count_ones()).max().unwrap();
     let suit = match (b.len(), ms) { (3, 1) | (4, 1..=2) | (5, 1..=2) => 0, (3, 2) | (4, 3) | (5, 3) => 1, _ => 2 };
-    let kind = if b.len() == 3 { if bt >= 11 { 2 } else if bt >= 9 { 1 } else { 0 } } else if bp { 2 } else { let c = (0..9).map(|i| (bm >> i & 31).count_ones()).max().unwrap(); if c >= 3 + river as u32 * 0 { 1 } else { 0 } };
-    made * 45 + side * 9 + suit * 3 + kind
+    let k = kinds(); let near = (0..10).map(|i| ((bm << 1 | bm >> 12 & 1) >> i & 31).count_ones()).max().unwrap();
+    let kind = if k == 9 { (if bt >= 11 { 6 } else if bt >= 8 { 3 } else { 0 }) + if bp { 2 } else if near >= 3 + river as u32 { 1 } else { 0 } } else if b.len() == 3 { if bt >= 11 { 2 } else if bt >= 9 { 1 } else { 0 } } else if bp { 2 } else { let c = (0..9).map(|i| (bm >> i & 31).count_ones()).max().unwrap(); if c >= 3 + river as u32 * 0 { 1 } else { 0 } };
+    ((made * 5 + side) * 3 + suit) * k + kind
 }

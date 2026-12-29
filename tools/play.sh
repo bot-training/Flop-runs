@@ -16,13 +16,14 @@ save() {
 [ -f jobs/play.gpg ] || { echo "no tables to play"; exit 0; }
 gp -d -o "$W/play.gz" jobs/play.gpg || { echo "the key does not open the list"; exit 1; }
 gzip -dc "$W/play.gz" > "$W/play.txt"
+start=""; if [ -f jobs/start.gpg ]; then gp -d -o "$W/start.gz" jobs/start.gpg; gzip -dc "$W/start.gz" > "$W/start.txt"; start="$W/start.txt"; fi   # what is known already
 git ls-files results > "$W/done.txt"; new=0; n=0
 while IFS= read -r l; do
   id="${l%% *}"
   if grep -qx "results/$id.gpg" "$W/done.txt"; then continue; fi
   if [ $(( $(date +%s) + SEC + 30 )) -gt "$END" ]; then break; fi
   printf '%s\n' "${l#* ; }" | sed 's/ ; /\n/g' > "$W/job.txt"
-  if ! play/target/release/table-play "$W/job.txt" "$SEC" "$(nproc)" "$W/out.json" < /dev/null 2> "$W/log.txt"; then echo "a table failed, left out"; continue; fi
+  if ! play/target/release/table-play "$W/job.txt" "$SEC" "$(nproc)" "$W/out.json" "$start" < /dev/null 2> "$W/log.txt"; then echo "a table failed, left out"; continue; fi
   grep "hands in" "$W/log.txt"
   gzip -9c "$W/out.json" > "$W/one.gz"
   gp --symmetric --cipher-algo AES256 --compress-algo none -o "results/$id.gpg" "$W/one.gz"

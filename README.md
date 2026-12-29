@@ -10,3 +10,5 @@ Players that learn poker by playing against themselves, and flops solved in dail
 - `jobs/`, `results/`: the input and the solutions, encrypted (GnuPG, AES-256). The key is not in this repository.
 
 License: AGPL-3.0, like the solver it uses.
+
+Self-play plays whole hands, from the first card to the river. A result holds every place before the flop and the 250 places after it that the players reach most. `jobs/start.gpg` is what is known already: the players start from it and correct it.

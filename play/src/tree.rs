@@ -3,7 +3,7 @@ use std::collections::HashMap;
 pub const F: u8 = 0; // names of actions, for reading the answers
 #[derive(Clone, Debug)] pub struct Rules { pub n: usize, pub stacks: Vec<f32>, pub prizes: Vec<f32>, pub open: f32, pub sb_open: f32, pub jam_only: bool, pub limp: bool, pub three: bool }
 #[derive(Clone, Copy, Default)] pub struct Node { pub kind: u8, pub player: u8, pub street: u8, pub na: u8, pub child: [u32; 4], pub base: u32, pub who: [u8; 3], pub nw: u8 }
-pub struct Tree { pub r: Rules, pub nodes: Vec<Node>, pub acts: Vec<[u8; 4]>, pub names: HashMap<u32, String>, pub pay: Vec<f32>, pub size: usize }
+pub struct Tree { pub r: Rules, pub nodes: Vec<Node>, pub acts: Vec<[u8; 4]>, pub names: HashMap<u32, String>, pub lines: HashMap<u32, String>, pub pay: Vec<f32>, pub size: usize }
 #[derive(Clone)] struct St { c: Vec<f32>, dead: f32, fold: u16, allin: u16, need: u16, cur: f32, lvl: u8, raiser: usize, prev: usize, flat: u8, limp: bool, line: String }
 // Malmuth-Harville: what a set of stacks is worth in prizes. With no prizes given the answer is the chips themselves
 pub fn icm(st: &[f32], prizes: &[f32]) -> Vec<f32> {
@@ -19,7 +19,7 @@ pub fn icm(st: &[f32], prizes: &[f32]) -> Vec<f32> {
 }
 impl Tree {
     pub fn new(r: Rules) -> Tree {
-        let n = r.n; let mut t = Tree { r, nodes: vec![], acts: vec![], names: HashMap::new(), pay: vec![], size: 0 };
+        let n = r.n; let mut t = Tree { r, nodes: vec![], acts: vec![], names: HashMap::new(), lines: HashMap::new(), pay: vec![], size: 0 };
         let mut c = vec![0f32; n]; c[n - 2] = 0.5f32.min(t.r.stacks[n - 2]); c[n - 1] = 1.0f32.min(t.r.stacks[n - 1] - 1.0);
         let s = St { c, dead: 1.0, fold: 0, allin: 0, need: (1 << n) - 1, cur: 1.0, lvl: 0, raiser: n - 1, prev: 99, flat: 0, limp: false, line: String::new() };
         t.pre(s, 0);
@@ -46,29 +46,30 @@ impl Tree {
         self.nodes.push(Node { kind: if k == 1 { 1 } else { 2 }, base, who, nw: k as u8, ..Default::default() }); self.acts.push([F; 4]); self.nodes.len() as u32 - 1
     }
     fn open_node(&mut self, player: usize, street: u8, na: usize, line: &str) -> usize {
-        let id = self.nodes.len(); let h = if street == 0 { 169 } else { crate::cards::NB };
+        let id = self.nodes.len(); let h = if street == 0 { 169 } else { crate::cards::nb() };
         self.nodes.push(Node { kind: 0, player: player as u8, street, na: na as u8, base: self.size as u32, ..Default::default() }); self.acts.push([F; 4]); self.size += na * h;
-        if street == 0 { self.names.insert(id as u32, line.trim().to_string()); } id
+        if street == 0 { self.names.insert(id as u32, line.trim().to_string()); } else { self.lines.insert(id as u32, line.trim().to_string()); } id
     }
     fn pre(&mut self, s: St, from: usize) -> u32 {
         let n = self.r.n; let live: Vec<usize> = (0..n).filter(|&i| s.fold >> i & 1 == 0).collect();
         if live.len() == 1 { return self.end(&s, &live); }
         if s.need == 0 {
             if s.allin != 0 || live.len() > 3 { return self.end(&s, &live); }
-            if live.len() == 3 { let mut o = live.clone(); o.sort_by_key(|&i| (i + 2) % n); let m = live.iter().fold(0u16, |a, &i| a | 1 << i); let c = s.cur; return self.post3(s, o, 1, 0, m, c, false, 0); }
+            if live.len() == 3 { let mut o = live.clone(); o.sort_by_key(|&i| (i + 2) % n); let m = live.iter().fold(0u16, |a, &i| a | 1 << i); let c = s.cur; let mut s = s; s.line.push_str(" /"); return self.post3(s, o, 1, 0, m, c, false, 0); }
             let (a, b) = (live[0], live[1]); // first to act after the flop: SB, BB, then the others; heads-up the BB
             let ord = |i: usize| if n == 2 { 1 - i } else { (i + 2) % n }; let (x, y) = if ord(a) < ord(b) { (a, b) } else { (b, a) };
-            return self.post(s, [x, y], 1, 0, 0.0, false, 0);
+            let mut s = s; s.line.push_str(" /"); return self.post(s, [x, y], 1, 0, 0.0, false, 0);
         }
         let p = (0..n).map(|k| (from + k) % n).find(|&i| s.need >> i & 1 == 1).unwrap(); let st = &self.r.stacks; let most = if p == n - 1 { st[p] - s.dead } else { st[p] };
-        let (open, jo) = (if p == n - 2 { self.r.sb_open } else { self.r.open }, self.r.jam_only); let eff = if s.lvl == 0 { most } else { most.min(st[s.raiser]) };
+        let deep = if p == n - 2 { most.min(st[n - 1]) } else { most }; // a short SB raises to 2 and not to 3, so that there is more than all-in or fold below 11 blinds too
+        let (open, jo) = (if p == n - 2 { if deep < 14.0 { self.r.sb_open.min(2.0) } else { self.r.sb_open } } else { self.r.open }, self.r.jam_only); let eff = if s.lvl == 0 { most } else { most.min(st[s.raiser]) };
         let jams = if s.allin == 0 { 0 } else { (!(s.fold | s.need) & ((1 << n) - 1)).count_ones().max(1) }; let mut o: Vec<(u8, f32)> = vec![]; // f fold, c call or check, r raise, j all-in
         let free = s.cur <= s.c[p] + 1e-6; if !free { o.push((b'f', 0.0)); }
         if jams > 0 { if jams < 3 { o.push((b'c', most.min(s.cur))); } }
         else { match s.lvl {
             0 => { if free { o.push((b'c', s.cur)); } else if p == n - 2 && self.r.limp && !jo { o.push((b'c', 1.0)); }
-                   let to = if free { 3.5 } else { open }; if !jo && most >= to * 3.5 { o.push((b'r', to)); } if most <= 32.0 || jo { o.push((b'j', most)); } }
-            1 => { if !jo && (s.flat == 0 || (self.r.three && s.flat == 1 && p == n - 1)) && eff >= s.cur + 1.5 { o.push((b'c', s.cur)); } let to = s.cur * if p >= n - 2 { 3.8 } else { 3.0 }; if !jo && s.flat == 0 && eff >= to * 2.6 { o.push((b'r', to)); } if eff <= 45.0 { o.push((b'j', most)); } }
+                   let to = if free { if most.min(st[n - 2]) < 14.0 { 2.5 } else { 3.5 } } else { open }; if !jo && most >= to * 3.5 { o.push((b'r', to)); } if most <= 32.0 || jo { o.push((b'j', most)); } }
+            1 => { if !jo && (s.flat == 0 || (self.r.three && s.flat == 1 && p == n - 1)) && eff >= s.cur + 1.5 { o.push((b'c', s.cur)); } let to = s.cur * if p >= n - 2 && eff > 30.0 { 3.8 } else { 3.0 }; if !jo && s.flat == 0 && eff >= to * 2.6 { o.push((b'r', to)); } if eff <= 45.0 { o.push((b'j', most)); } }
             _ => { if p == s.prev { o.push((b'c', s.cur.min(most))); } o.push((b'j', most)); } } }
         if o.len() < 2 { // no choice to make
             let mut t = s.clone(); t.need &= !(1 << p); if !free { t.fold |= 1 << p; } return self.pre(t, p + 1); }
@@ -90,11 +91,11 @@ impl Tree {
         let pot = s.c.iter().sum::<f32>() + s.dead; let eff = (left(&s, p) - bet).min(left(&s, o)); let mut a: Vec<(u8, f32)> = vec![];
         if bet > 0.0 { a.push((b'f', 0.0)); a.push((b'c', bet)); if eff > 0.3 && nr < 2 { let more = (pot + 2.0 * bet) * 0.6; if more < eff * 0.55 && nr == 0 { a.push((b'r', bet + more)); } else { a.push((b'j', bet + eff)); } } }
         else { a.push((b'c', 0.0)); for &z in if street == 1 { &[0.33f32, 0.75][..] } else { &[0.7f32][..] } { if pot * z < eff * 0.7 { a.push((b'r', pot * z)); } } if eff <= pot * if street == 3 { 2.2 } else { 1.5 } { a.push((b'j', eff)); } }
-        let id = self.open_node(p, street, a.len(), "");
+        let id = self.open_node(p, street, a.len(), &s.line);
         for (k, &(w, x)) in a.iter().enumerate() {
-            let mut t = s.clone(); t.c[p] += x;
+            let mut t = s.clone(); t.c[p] += x; t.line.push_str(&if w == b'r' && bet == 0.0 { format!(" r{:.0}", 100.0 * x / pot) } else { format!(" {}", w as char) });
             let c = match w { b'f' => { t.fold |= 1 << p; self.end(&t, &[o]) }
-                b'c' if bet > 0.0 || checked => { if street == 3 || left(&t, o).min(left(&t, p)) < 0.05 { let mut z = pl; z.sort(); self.end(&t, &z) } else { self.post(t, pl, street + 1, 0, 0.0, false, 0) } }
+                b'c' if bet > 0.0 || checked => { if street == 3 || left(&t, o).min(left(&t, p)) < 0.05 { let mut z = pl; z.sort(); self.end(&t, &z) } else { t.line.push_str(" /"); self.post(t, pl, street + 1, 0, 0.0, false, 0) } }
                 b'c' => self.post(t, pl, street, 1 - q, 0.0, true, 0),
                 _ => self.post(t, pl, street, 1 - q, x - bet, false, nr + (bet > 0.0) as u8) };
             self.nodes[id].child[k] = c; self.acts[id][k] = w;
@@ -108,7 +109,7 @@ impl Tree {
         let live: Vec<usize> = pl.iter().cloned().filter(|&i| s.fold >> i & 1 == 0).collect(); if live.len() == 1 { return self.end(&s, &live); }
         if need == 0 {
             if street == 3 || live.iter().filter(|&&i| left(&s, i) > 0.05).count() < live.len() { return self.end(&s, &live); }
-            if live.len() == 2 { return self.post(s, [live[0], live[1]], street + 1, 0, 0.0, false, 0); }
+            let mut s = s; s.line.push_str(" /"); if live.len() == 2 { return self.post(s, [live[0], live[1]], street + 1, 0, 0.0, false, 0); }
             let m = live.iter().fold(0u16, |a, &i| a | 1 << i); let c = s.c[live[0]]; return self.post3(s, pl, street + 1, 0, m, c, false, 0);
         }
         let q = (0..3).map(|k| (from + k) % 3).find(|&k| need >> pl[k] & 1 == 1).unwrap(); let p = pl[q]; let pot = s.c.iter().sum::<f32>() + s.dead; let rest = left(&s, p);
@@ -117,9 +118,9 @@ impl Tree {
         if bet { let to = cur.min(s.c[p] + rest); a.push((b'f', 0.0)); a.push((b'c', to)); if nr == 0 && most > cur + 0.3 { let up = cur + (pot + 2.0 * (to - s.c[p])) * 0.6; if up < s.c[p] + (most - s.c[p]) * 0.5 { a.push((b'r', up)); } else { a.push((b'j', most)); } } }
         else { let z = pot * if street == 1 { 0.45 } else { 0.65 }; a.push((b'c', s.c[p])); if s.c[p] + z < s.c[p] + (most - s.c[p]) * 0.7 { a.push((b'r', s.c[p] + z)); } if most - s.c[p] <= pot * 1.3 && most > s.c[p] + 0.05 { a.push((b'j', most)); } }
         if a.len() == 1 { return self.post3(s, pl, street, q + 1, need & !(1 << p), cur, bet, nr); }
-        let id = self.open_node(p, street, a.len(), "");
+        let id = self.open_node(p, street, a.len(), &s.line);
         for (k, &(w, to)) in a.iter().enumerate() {
-            let mut t = s.clone(); let m = need & !(1 << p);
+            let mut t = s.clone(); let m = need & !(1 << p); t.line.push_str(&format!(" {}", w as char));
             let c = match w { b'f' => { t.fold |= 1 << p; self.post3(t, pl.clone(), street, q + 1, m, cur, bet, nr) }
                 b'c' => { t.c[p] = to; self.post3(t, pl.clone(), street, q + 1, m, cur, bet, nr) }
                 _ => { t.c[p] = to; let all = live.iter().filter(|&&i| i != p && left(&s, i) > 0.05).fold(0u16, |a, &i| a | 1 << i); self.post3(t, pl.clone(), street, q + 1, all, to, true, nr + bet as u8) } };
