@@ -31,5 +31,5 @@ while :; do
   if [ "$new" = 0 ]; then echo "nothing more to solve in this batch"; break; fi
   git add --sparse results
   git -c user.name="flop-runs" -c user.email="flop-runs@users.noreply.github.com" commit -qm "Results: $new more flops"
-  for t in 2 4 8 16 0; do git push -q && break; [ "$t" = 0 ] && exit 1; sleep "$t"; done
+  for t in 2 4 8 16 0; do git push -q && break; [ "$t" = 0 ] && exit 1; sleep "$t"; git -c user.name="flop-runs" -c user.email="flop-runs@users.noreply.github.com" pull -q --rebase || true; done   # something else was pushed meanwhile: go on top of it
 done

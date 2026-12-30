@@ -10,7 +10,7 @@ save() {
   [ "$new" -gt 0 ] || return 0
   git add --sparse results
   git -c user.name="flop-runs" -c user.email="flop-runs@users.noreply.github.com" commit -qm "Results: $new more tables"
-  for t in 2 4 8 16 0; do git push -q && break; [ "$t" = 0 ] && exit 1; sleep "$t"; done
+  for t in 2 4 8 16 0; do git push -q && break; [ "$t" = 0 ] && exit 1; sleep "$t"; git -c user.name="flop-runs" -c user.email="flop-runs@users.noreply.github.com" pull -q --rebase || true; done   # something else was pushed meanwhile: go on top of it
   new=0
 }
 [ -f jobs/play.gpg ] || { echo "no tables to play"; exit 0; }
