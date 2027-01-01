@@ -1,7 +1,7 @@
 // The whole hand as one tree: before the flop every seat, after it two players. Each end of a hand holds what every player's stack is worth then.
 use std::collections::HashMap;
 pub const F: u8 = 0; // names of actions, for reading the answers
-#[derive(Clone, Debug)] pub struct Rules { pub n: usize, pub stacks: Vec<f32>, pub prizes: Vec<f32>, pub open: f32, pub sb_open: f32, pub jam_only: bool, pub limp: bool, pub three: bool, pub ante: f32, pub rake: [f32; 2] }
+#[derive(Clone, Debug)] pub struct Rules { pub n: usize, pub stacks: Vec<f32>, pub prizes: Vec<f32>, pub open: f32, pub sb_open: f32, pub jam_only: bool, pub limp: bool, pub three: bool, pub ante: f32, pub rake: [f32; 2], pub up: [f32; 3], pub squeeze: bool }
 #[derive(Clone, Copy, Default)] pub struct Node { pub kind: u8, pub player: u8, pub street: u8, pub na: u8, pub child: [u32; 4], pub base: u32, pub who: [u8; 3], pub nw: u8 }
 pub struct Tree { pub r: Rules, pub nodes: Vec<Node>, pub acts: Vec<[u8; 4]>, pub names: HashMap<u32, String>, pub lines: HashMap<u32, String>, pub pay: Vec<f32>, pub size: usize }
 #[derive(Clone)] struct St { c: Vec<f32>, dead: f32, fold: u16, allin: u16, need: u16, cur: f32, lvl: u8, raiser: usize, prev: usize, flat: u8, limp: bool, line: String }
@@ -72,7 +72,8 @@ impl Tree {
         else { match s.lvl {
             0 => { if free { o.push((b'c', s.cur)); } else if p == n - 2 && self.r.limp && !jo { o.push((b'c', 1.0)); }
                    let to = if free { if most.min(st[n - 2]) < 14.0 { 2.5 } else { 3.5 } } else { open }; if !jo && most >= to * 3.5 { o.push((b'r', to)); } if most <= 32.0 || jo { o.push((b'j', most)); } }
-            1 => { if !jo && (s.flat == 0 || (self.r.three && s.flat == 1 && p == n - 1)) && eff >= s.cur + 1.5 { o.push((b'c', s.cur)); } let to = s.cur * if p >= n - 2 && eff > 30.0 { 3.8 } else { 3.0 }; if !jo && s.flat == 0 && eff >= to * 2.6 { o.push((b'r', to)); } if eff <= 45.0 { o.push((b'j', most)); } }
+            1 => { if !jo && (s.flat == 0 || (self.r.three && s.flat == 1 && p == n - 1)) && eff >= s.cur + 1.5 { o.push((b'c', s.cur)); } let to = s.cur * (if p < n - 2 || eff <= 30.0 { 3.0 } else if s.raiser >= n - 2 { self.r.up[2] } else { self.r.up[p + 2 - n] } + s.flat as f32); // a blind against a seat that will act after it raises more, blind against blind less; one more open for a caller in between
+                   if !jo && (s.flat == 0 || (self.r.squeeze && s.flat == 1)) && eff >= to * 2.6 { o.push((b'r', to)); } if eff <= 45.0 { o.push((b'j', most)); } }
             // against a 3-bet and more: with a deep stack a small raise (2.7 times from the seat that acts first after the flop, 2.2 from the other), and
             // all-in where the stacks are short, or where nothing smaller is left. Up to a 5-bet
             _ => { if p == s.prev { o.push((b'c', s.cur.min(most))); } let first = |i: usize| if n == 2 { 1 - i } else { (i + 2) % n }; let to = s.cur * if first(p) < first(s.raiser) && s.lvl == 2 { 2.7 } else { 2.2 };

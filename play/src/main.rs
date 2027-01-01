@@ -4,6 +4,7 @@
 // usage: table-play <job.txt> <seconds> <threads> <out.json> [start.txt] [flops.txt]    job lines: key value...
 // start.txt: what is known already, as the place the players start from. "open <depth> <seat> <169 digits>", "bb <depth> <opener> <169 digits: call> <169 digits: 3-bet>"
 // (what is known is for tournaments: a table with no ante starts from nothing)
+// up <SB> <BB> <blind against blind>: how many times the open a blind re-raises to. squeeze 1: a re-raise after one caller too, one open more
 // ante: what the big blind adds for everybody (1; 0 in a cash game). rake <share> <cap>: what the house takes from a pot that saw a flop
 // flops.txt: a line of play and flops; the answer of every two cards there is written too, to compare with the solver's flops
 mod cards; mod tree;
@@ -30,7 +31,7 @@ impl Play<'_> {
 fn main() {
     let a: Vec<String> = std::env::args().collect(); let job = fs::read_to_string(&a[1]).unwrap(); let (sec, th) = (a[2].parse::<f32>().unwrap(), a[3].parse::<usize>().unwrap());
     let get = |k: &str| job.lines().find(|l| l.split_whitespace().next() == Some(k)).map(|l| l.split_whitespace().skip(1).map(|x| x.parse::<f32>().unwrap()).collect::<Vec<_>>()); let one = |k: &str, d: f32| get(k).map(|v| v[0]).unwrap_or(d);
-    KINDS.store(one("groups", 9.0) as usize, Relaxed); let st = get("stacks").unwrap(); let r = Rules { n: st.len(), stacks: st, prizes: get("prizes").unwrap_or_default(), open: one("open", 2.1), sb_open: one("sbopen", 3.0), jam_only: one("jamonly", 0.0) > 0.0, limp: one("limp", 1.0) > 0.0, three: one("three", 1.0) > 0.0, ante: one("ante", 1.0), rake: get("rake").map(|v| [v[0], v[1]]).unwrap_or([0.0, 0.0]) };
+    KINDS.store(one("groups", 9.0) as usize, Relaxed); let st = get("stacks").unwrap(); let r = Rules { n: st.len(), stacks: st, prizes: get("prizes").unwrap_or_default(), open: one("open", 2.1), sb_open: one("sbopen", 3.0), jam_only: one("jamonly", 0.0) > 0.0, limp: one("limp", 1.0) > 0.0, three: one("three", 1.0) > 0.0, ante: one("ante", 1.0), rake: get("rake").map(|v| [v[0], v[1]]).unwrap_or([0.0, 0.0]), up: get("up").map(|v| [v[0], v[1], v[2]]).unwrap_or([3.8, 3.8, 3.8]), squeeze: one("squeeze", 0.0) > 0.0 };
     let (late, lavg) = (one("late", 1.0), one("lateavg", 2.0)); let t = Tree::new(r); let (reg, avg) = (Table::new(t.size), Table::new(t.size)); let hands = AtomicU64::new(0); let stop = AtomicBool::new(false); let t0 = Instant::now();
     eprintln!("{} places in the tree, {:.0} MB", t.nodes.len(), t.size as f64 * 8.0 / 1048576.0);
     if let Some(f) = a.get(5).filter(|f| !f.is_empty() && t.r.ante > 0.0) { eprintln!("{} places start from what is known", start(&t, &reg, &fs::read_to_string(f).unwrap())); }
